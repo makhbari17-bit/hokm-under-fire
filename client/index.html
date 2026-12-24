@@ -89,8 +89,8 @@ const seat=p=>new T.Vector3(Math.sin(p*Math.PI/2),0,Math.cos(p*Math.PI/2)),SP=[n
 const wood=mat('#5a2f16',{roughness:.45,metalness:.15});
 const fans=[];
 function fan(p){const F=fans[p];if(!F)return;const n=hands[p].length,m=(n-1)/2;F.c.forEach((c,j)=>{const d=j-m;c.visible=j<n;c.position.set(F.x+d*.11,.55-d*d*.004,F.z+j*.028);c.rotation.z=-d*.075})}
-function seatPeople(list){list.forEach((i,k)=>{const p=k+1,[x,z]=SP[p],img=PT[i].image,h=Math.min(3.8,3*img.height/img.width)*[1,1,1,1,1,.8,1,1,.95,1][i],w=h*img.width/img.height;
-N[p]=NM[i];const o=new T.Group();o.position.set(x,0,z);sc.add(o);
+function seatPeople(list,labels){list.forEach((i,k)=>{const p=k+1,[x,z]=SP[p],img=PT[i].image,h=Math.min(3.8,3*img.height/img.width)*[1,1,1,1,1,.8,1,1,.95,1][i],w=h*img.width/img.height;
+N[p]=labels?labels[k]:NM[i];const o=new T.Group();o.position.set(x,0,z);sc.add(o);
 /* inflated 3D body from the photo */
 const body=new T.Group();o.add(body);
 const g=new T.PlaneGeometry(w,h,63,63),v=g.attributes.position;for(let q=0;q<v.count;q++)v.setZ(q,D[i][q]/99*.22);g.translate(0,h/2-.1,0);g.computeVertexNormals();
@@ -99,7 +99,7 @@ const rear=new T.Mesh(g,new T.MeshStandardMaterial({map:PT[i],color:'#333',alpha
 /* chair behind the player */
 const ch=new T.Group();ch.position.z=-.35;body.add(ch);mesh(new T.BoxGeometry(w*.85,.22,.15),wood,0,h*.45,0,ch);for(const q of[-.42,.42])mesh(new T.CylinderGeometry(.09,.09,h*.6,12),wood,q*w,h*.22,0,ch);
 fans[p]={x:x*.8,z:z*.8+.4,c:[]};for(let j=0;j<13;j++){const c=mesh(new T.BoxGeometry(.64,.9,.02),[0,0,0,0,0,0].map((_,n)=>n>3?mat('#fff',{map:back}):mat('#e8dcc0')),x*.8,.5,z*.8+.4);c.visible=false;fans[p].c.push(c)}
-const n=new T.Sprite(new T.SpriteMaterial({map:tex(320,80,c=>{c.font='bold 36px Tahoma';c.textAlign='center';c.fillStyle='#0d1a33';c.fillRect(6,6,308,68);c.fillStyle='#f6ead0';c.fillText(NM[i]+(p==2?' (یارت)':''),160,52)}),depthTest:false}));n.position.set(0,h+.25,.2);n.scale.set(2.2,.55,1);body.add(n);
+const n=new T.Sprite(new T.SpriteMaterial({map:tex(320,80,c=>{c.font='bold 36px Tahoma';c.textAlign='center';c.fillStyle='#0d1a33';c.fillRect(6,6,308,68);c.fillStyle='#f6ead0';c.fillText((labels?labels[k]:NM[i])+(p==2?' (یارت)':''),160,52)}),depthTest:false}));n.position.set(0,h+.25,.2);n.scale.set(2.2,.55,1);body.add(n);
 o.userData={body};people.push(o)})}
 /* drag to look around */
 let yaw=0,px=null;R3.domElement.style.touchAction='none';R3.domElement.onpointerdown=e=>px=e.clientX;addEventListener('pointerup',()=>px=null);addEventListener('pointermove',e=>{if(px!=null){yaw=Math.max(-.6,Math.min(.6,yaw-(e.clientX-px)*.005));px=e.clientX}});
@@ -274,6 +274,30 @@ modeOverlay.innerHTML=`<div style="width:min(440px,94vw);text-align:center;backg
 document.body.appendChild(modeOverlay);
 $('offlineMode').onclick=()=>{modeOverlay.remove();startOfflineSelection();};
 $('onlineMode').onclick=()=>showOnlineLobby();
+function onlineGame(socket){
+ let seated='',shown=[];
+ const clear=()=>{shown.forEach(o=>sc.remove(o));shown=[]};
+ socket.on('game:state',g=>{
+  const rel=p=>(p-g.me+4)%4,abs=k=>(g.me+k)%4;
+  if(!seated){$('onlinePanel')?.remove();$('modeOverlay')?.remove();try{ac=ac||new AudioContext();ac.resume()}catch(e){}}
+  if(!seated){seated='1';const go=()=>PT.slice(0,3).every(t=>t.image&&t.image.width)?(seatPeople([0,1,2],[1,2,3].map(k=>g.names[abs(k)])),[1,2,3].forEach(fan)):setTimeout(go,200);hands=[[],[],[],[]];go()}
+  [1,2,3].forEach(k=>{hands[k]=Array(g.counts[abs(k)]).fill(0);fan(k)});
+  hands[0]=g.hand;trump=g.trump;hakem=rel(g.hakem);
+  [0,1,2,3].forEach(k=>N[k]=g.names[abs(k)]);
+  const us=g.me%2;tricks=[g.tricks[us],g.tricks[1-us]];match=[g.match[us],g.match[1-us]];hud();
+  if(g.table.length<shown.length||!g.table.length)clear();
+  g.table.slice(shown.length).forEach((x,j)=>{const p=rel(x.p),i=shown.length,o=card(x.c);o.position.copy(seat(p).multiplyScalar(4)).setY(1);o.rotation.y=p*Math.PI/2;shown.push(o);noise(.14,3200,.5);move(o,seat(p).multiplyScalar(1.1).setY(.05+i*.03),rnd(-.12,.12))});
+  const mine=g.turn===g.me;
+  onPick=null;
+  if(g.phase==='play'&&mine){onPick=c=>socket.emit('game:play',c);render(legal(hands[0],g.table))}else{render();$('hand').querySelectorAll('button').forEach(b=>b.disabled=true)}
+  if(g.phase==='play'){turnAt(rel(g.turn));say(mine?'نوبت توئه':'نوبت '+g.names[g.turn])}else ring.visible=false;
+  $('modal').innerHTML='';
+  if(g.phase==='trump'){if(mine){say('حاکم تویی! حکم رو انتخاب کن');$('modal').innerHTML='<div>حکم چی باشه؟<br>'+S.map((s,i)=>`<button class="b">${s} ${SN[i]}</button>`).join('')+'</div>';$('modal').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{$('modal').innerHTML='';socket.emit('game:trump',i)})}else say(g.names[g.hakem]+' داره حکم می‌کنه…')}
+  if(g.phase==='end'){const r=g.result,won=r.team===us;say('');const html=`<h1>${won?'بردیم!':'باختیم'}</h1><p>${r.kot?'کُت! ':''}${r.pts} امتیاز${r.over?'<br>بازی تمام شد':''}</p>`;
+   if(g.host)modal(html,r.over?'بازی دوباره':'دست بعدی').then(()=>socket.emit('game:next'));else $('modal').innerHTML=`<div>${html}<p>منتظر سازنده اتاق…</p></div>`}
+ });
+ socket.on('disconnect',()=>{say('ارتباط قطع شد؛ صفحه رو دوباره باز کن');socket.disconnect()});
+}
 function showOnlineLobby(){
  const panel=document.createElement('div');panel.id='onlinePanel';panel.style.cssText='position:fixed;inset:0;z-index:31;display:flex;align-items:center;justify-content:center;background:#030611f5;padding:14px;box-sizing:border-box;color:#f6ead0;font-family:Vazirmatn,Tahoma';
  panel.innerHTML=`<div style="width:min(460px,96vw);max-height:94vh;overflow:auto;background:#0d1a33;border:2px solid #c9a24b;border-radius:18px;padding:18px;text-align:center"><h1 style="font:32px Lalezar;color:#e9c46a">بازی آنلاین</h1><p>برای بازی با دوستان، اتاق بساز یا کد دعوت را وارد کن.</p><input id="playerName" maxlength="18" placeholder="نام بازیکن" style="box-sizing:border-box;width:100%;padding:12px;margin:5px 0;border-radius:8px"><button class="b" id="createRoom" style="width:100%">ساخت اتاق جدید</button><hr style="border-color:#765f35;margin:16px 0"><input id="roomCode" maxlength="6" placeholder="کد اتاق" style="box-sizing:border-box;width:100%;padding:12px;margin:5px 0;border-radius:8px;text-align:center;letter-spacing:4px;text-transform:uppercase"><button class="b" id="joinRoom" style="width:100%">ورود به اتاق</button><div id="roomResult" style="margin:14px 0;line-height:2"></div><button class="b" id="backMode" style="background:#455064;color:white">بازگشت</button></div>`;
@@ -288,7 +312,10 @@ function showOnlineLobby(){
    if(!res||!res.ok){status.textContent=res?.error||'اتصال ناموفق بود.';socket.disconnect();return}
    status.innerHTML=`اتاق: <b style="font-size:28px;letter-spacing:5px">${res.code}</b><br>بازیکنان: ${res.players.length}/4<br><span>این کد را برای دوستانت بفرست.</span><br><button class="b" id="copyRoom">کپی کد دعوت</button>`;
    $('copyRoom').onclick=()=>navigator.clipboard?.writeText(res.code);
-   socket.on('room:update',r=>{status.innerHTML=`اتاق: <b style="font-size:28px;letter-spacing:5px">${r.code}</b><br>بازیکنان: ${r.players.length}/4<br>${r.players.map(p=>'• '+p.name).join('<br>')}<br><button class="b" id="copyRoom">کپی کد دعوت</button>`;$('copyRoom').onclick=()=>navigator.clipboard?.writeText(r.code)});
+   onlineGame(socket);
+    socket.on('room:update',r=>{if(!panel.isConnected)return;status.innerHTML=`اتاق: <b style="font-size:28px;letter-spacing:5px">${r.code}</b><br>بازیکنان: ${r.players.length}/4<br>${r.players.map(p=>'• '+p.name).join('<br>')}<br><button class="b" id="copyRoom">کپی کد دعوت</button>`;$('copyRoom').onclick=()=>navigator.clipboard?.writeText(r.code);
+     if(r.host===socket.id){const b=document.createElement('button');b.className='b';b.style.width='100%';b.textContent=r.players.length<2?'منتظر بازیکن دوم…':'▶ شروع بازی';b.disabled=r.players.length<2;b.onclick=()=>socket.emit('game:start');status.appendChild(b)}
+     else status.insertAdjacentHTML('beforeend','<br>منتظر شروع بازی توسط سازنده اتاق…')});
   }));
   socket.on('connect_error',()=>status.textContent='سرور در دسترس نیست. آدرس سرور را در فایل تنظیم کن.');
  }
