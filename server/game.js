@@ -24,7 +24,7 @@ function send(room) {
   g.seats.forEach((x,me) => {
     if (x.bot) return;
     g.io.to(x.id).emit('game:state', {
-      me, host: room.host===x.id, names: g.seats.map(s => s.name), bots: g.seats.map(s => s.bot),
+      me, host: room.host===x.id, names: g.seats.map(s => s.name), bots: g.seats.map(s => s.bot), chars: g.seats.map(s => s.char),
       hand: g.hands[me], counts: g.hands.map(h => h.length), phase: g.phase, turn: g.turn,
       hakem: g.hakem, trump: g.trump, table: g.table, tricks: g.tricks, match: g.match, result: g.result
     });
@@ -34,8 +34,10 @@ const later = (room,ms,fn) => { clearTimeout(room.game.timer); room.game.timer =
 
 function start(io,room) {
   const humans = [...room.players.values()], seats = [null,null,null,null];
-  SEATS[humans.length].forEach((s,i) => seats[s] = { id:humans[i].id, name:humans[i].name, bot:false });
+  SEATS[humans.length].forEach((s,i) => seats[s] = { id:humans[i].id, name:humans[i].name, char:humans[i].char, bot:false });
   for (let i=0,n=1;i<4;i++) seats[i] ||= { id:null, name:'بات '+n++, bot:true };
+  const used = humans.map(h => h.char), free = [0,1,2,3,4,5,6,7,8,9].filter(i => !used.includes(i));
+  seats.forEach(s => { if (s.bot) s.char = free.splice(rnd(free.length),1)[0]; });
   room.game = { io, seats, match:[0,0], hakem:rnd(4) };
   round(room);
 }
@@ -61,12 +63,19 @@ function setTrump(room,s) {
 }
 function botPlay(room) {
   const g = room.game;
-  if (g.phase==='play' && g.seats[g.turn].bot) later(room,900,() => put(room, g.turn, botCard(g,g.turn)));
+  if (g.phase==='play' && g.seats[g.turn].bot) later(room,900+towerLeft(g),() => towerLeft(g) ? botPlay(room) : put(room, g.turn, botCard(g,g.turn)));
+}
+const towerLeft = g => Math.max(0,(g.towerUntil||0)-Date.now());
+function maybeTower(room) { // Milad tower prank: same moment for everyone, no cards meanwhile
+  const g = room.game, now = Date.now();
+  if (now-(g.lastTower ||= now) < 45000 || Math.random() > .1) return;
+  g.lastTower = now; g.towerUntil = now+6000;
+  g.seats.forEach(x => { if (!x.bot) g.io.to(x.id).emit('tower',6000); });
 }
 function put(room,p,c) {
   const g = room.game;
   g.hands[p].splice(g.hands[p].indexOf(c),1); g.table.push({p,c});
-  if (g.table.length < 4) { g.turn=(p+1)%4; send(room); return botPlay(room); }
+  if (g.table.length < 4) { g.turn=(p+1)%4; maybeTower(room); send(room); return botPlay(room); }
   g.phase='trick'; send(room);
   later(room,1600,() => {
     const w = winner(g.table,g.trump).p;
@@ -85,7 +94,7 @@ function trump(room,id,s) {
 }
 function play(room,id,card) {
   const g = room.game, p = seatOf(room,id);
-  if (g.phase!=='play' || p!==g.turn) return;
+  if (g.phase!=='play' || p!==g.turn || towerLeft(g)) return;
   const c = legal(g.hands[p],g.table).find(x => x.s===card?.s && x.r===card?.r);
   if (c) put(room,p,c);
 }
@@ -98,7 +107,7 @@ function next(room,id) {
 function leave(room,id) { // a bot takes over a disconnected player's seat
   const g = room.game, p = seatOf(room,id);
   if (p<0) return;
-  g.seats[p] = { id:null, name:g.seats[p].name+' (بات)', bot:true };
+  g.seats[p] = { char:g.seats[p].char, id:null, name:g.seats[p].name+' (بات)', bot:true };
   setImmediate(() => { if (!room.players.size) return; send(room);
     if (g.phase==='trump' && g.hakem===p) botTrump(room);
     else if (g.phase==='play' && g.turn===p) botPlay(room); });
